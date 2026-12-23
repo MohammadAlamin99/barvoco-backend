@@ -38,16 +38,13 @@ export class VisitorMiddleware implements NestMiddleware {
   private async track(req: Request): Promise<void> {
     const path = req.path || "";
 
-    // Skip admin API, uploads, legacy media, health checks, and non-GET noise
+    // Only track real storefront browser pings (/api/v1/visitor-ping)
+    // This prevents Next.js SSR, Admin dashboard APIs, and static/media requests
+    // from inflating "Online Now" and "Unique Visitors" counts.
     if (
-      path.startsWith("/admin") ||
-      path.startsWith("/api/v1/admin") ||
-      path.startsWith("/uploads") ||
-      path.startsWith("/wp-content") ||
-      path.startsWith("/health") ||
-      path === "/favicon.ico" ||
-      path === "/visitor-ping" ||
-      req.method !== "GET"
+      req.method !== "GET" ||
+      !path.endsWith("/visitor-ping") ||
+      req.headers["x-admin-request"] === "true"
     ) {
       return;
     }
@@ -56,7 +53,7 @@ export class VisitorMiddleware implements NestMiddleware {
     const ua = (req.headers["user-agent"] as string) || "";
     if (
       !ua ||
-      /bot|crawl|spider|slurp|scrape|curl|wget|python|axios|headless|bytespider|yandex|semrush|ahrefs|petalbot|dotbot|googlebot|bingbot/i.test(
+      /bot|crawl|spider|slurp|scrape|curl|wget|python|axios|headless|node|undici|bytespider|yandex|semrush|ahrefs|petalbot|dotbot|googlebot|bingbot/i.test(
         ua,
       )
     ) {
@@ -64,12 +61,13 @@ export class VisitorMiddleware implements NestMiddleware {
     }
 
     const rawIp =
+      (req.headers["cf-connecting-ip"] as string) ||
       ((req.headers["x-forwarded-for"] as string) || "").split(",")[0].trim() ||
       (req.headers["x-real-ip"] as string) ||
       req.ip ||
       req.socket.remoteAddress ||
       "127.0.0.1";
-    const ip = rawIp.replace(/^::ffff:/, "");
+    const ip = rawIp.trim().replace(/^::ffff:/, "");
 
     const today = new Date(Date.now() + 6 * 60 * 60 * 1000)
       .toISOString()
@@ -78,11 +76,14 @@ export class VisitorMiddleware implements NestMiddleware {
     const client = this.redis?.isOpen ? this.redis : null;
 
     // Detect device type once — used for both "online now" and daily trend
-    const deviceType = detectDeviceType(req.headers["user-agent"] as string);
+    const deviceType = detectDeviceType(ua);
     const visitorId =
       (req.headers["x-visitor-id"] as string) ||
       (req.cookies?.["visitor_id"] as string);
-    const redisMember = visitorId ? `${ip}:${visitorId}` : ip;
+    if (!visitorId) {
+      return;
+    }
+    const redisMember = `${ip}:${visitorId.trim()}`;
 
     let alreadySeen = false;
     let alreadyPersisted = false;

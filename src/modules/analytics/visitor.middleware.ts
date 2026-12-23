@@ -77,19 +77,30 @@ export class VisitorMiddleware implements NestMiddleware {
 
     // Detect device type once — used for both "online now" and daily trend
     const deviceType = detectDeviceType(ua);
-    const visitorId =
+    const visitorId = (
       (req.headers["x-visitor-id"] as string) ||
-      (req.cookies?.["visitor_id"] as string);
-    if (!visitorId) {
+      (req.cookies?.["visitor_id"] as string) ||
+      ""
+    ).trim();
+    if (!/^v_[a-z0-9]{6,16}_\d{10,15}$/.test(visitorId)) {
       return;
     }
-    const redisMember = `${ip}:${visitorId.trim()}`;
+    const redisMember = `${ip}:${visitorId}`;
 
     let alreadySeen = false;
     let alreadyPersisted = false;
 
     if (client) {
       try {
+        // Anti-bot IP cap: allow at most 15 distinct visitor IDs per IP per day
+        const ipCapKey = `visitor:ip_cap:${ip}:${today}`;
+        await client.sAdd(ipCapKey, visitorId);
+        await client.expire(ipCapKey, 24 * 60 * 60);
+        const ipVisitorCount = await client.sCard(ipCapKey);
+        if (ipVisitorCount > 15) {
+          return;
+        }
+
         await client.zAdd(`visitor:online:${deviceType}`, [
           { score: Date.now(), value: redisMember },
         ]);

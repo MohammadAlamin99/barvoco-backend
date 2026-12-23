@@ -101,7 +101,6 @@ import { PinoLogger } from "nestjs-pino";
         return (
           path === "/" ||
           path === "/favicon.ico" ||
-          path.endsWith("/visitor-ping") ||
           path.startsWith("/uploads") ||
           path.startsWith("/wp-content") ||
           path.includes("webhook") ||

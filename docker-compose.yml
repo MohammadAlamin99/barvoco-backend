@@ -13,6 +13,8 @@ services:
       - redis
     networks:
       - barvoco_network
+    volumes:
+      - barvoco_uploads:/app/public/uploads
     env_file:
       - path: .env
         required: false
@@ -62,3 +64,4 @@ networks:
 volumes:
   barvoco_postgres_data:
   barvoco_redis_data:
+  barvoco_uploads:

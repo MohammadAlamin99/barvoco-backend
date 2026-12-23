@@ -4,7 +4,7 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN NODE_ENV=development npm install
 COPY prisma ./prisma/
 RUN npx prisma generate
 COPY . .

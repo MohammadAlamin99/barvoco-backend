@@ -301,7 +301,55 @@ const PRODUCTS = [
 
 const SEED_NAME = "barvoco_dummy_catalog_v1";
 
+const OWNER_ADMIN = {
+  name: "Arfat Hossain",
+  email: "barvoco24@gmail.com",
+  phone: "01895687474",
+  // bcrypt hash (10 rounds) — plaintext is never stored in repo
+  passwordHash: "$2b$10$HZ.bA04mdfQooBVrGg6Ql.IhNV6veh2e8KHh5CFYVnQkkKvgMepui",
+};
+
+async function ensureOwnerAdmin() {
+  const existing = await prisma.user.findFirst({
+    where: {
+      OR: [{ email: OWNER_ADMIN.email }, { phone: OWNER_ADMIN.phone }],
+    },
+  });
+
+  if (existing) {
+    await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        name: OWNER_ADMIN.name,
+        email: OWNER_ADMIN.email,
+        phone: OWNER_ADMIN.phone,
+        password: OWNER_ADMIN.passwordHash,
+        role: "ADMIN",
+        status: "active",
+        is_verified: true,
+      },
+    });
+    console.log(`[Seed] Ensured Super Admin owner: ${OWNER_ADMIN.email}`);
+  } else {
+    await prisma.user.create({
+      data: {
+        name: OWNER_ADMIN.name,
+        email: OWNER_ADMIN.email,
+        phone: OWNER_ADMIN.phone,
+        password: OWNER_ADMIN.passwordHash,
+        role: "ADMIN",
+        status: "active",
+        is_verified: true,
+        permissions: [],
+      },
+    });
+    console.log(`[Seed] Created Super Admin owner: ${OWNER_ADMIN.email}`);
+  }
+}
+
 async function main() {
+  await ensureOwnerAdmin();
+
   const force = process.argv.includes("--force");
 
   const alreadySeeded = await prisma.seedHistory.findUnique({

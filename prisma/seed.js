@@ -301,12 +301,49 @@ const PRODUCTS = [
 
 const SEED_NAME = "barvoco_dummy_catalog_v1";
 
+const ALL_OWNER_PERMISSIONS = [
+  "*",
+  "Admin Control",
+  "Customer & Review",
+  "dashboard_view",
+  "order_view",
+  "order_create",
+  "order_update",
+  "order_delete",
+  "product_view",
+  "product_create",
+  "product_update",
+  "product_delete",
+  "category_view",
+  "category_create",
+  "category_update",
+  "category_delete",
+  "campaign_view",
+  "campaign_create",
+  "campaign_update",
+  "campaign_delete",
+  "content_view",
+  "content_update",
+  "review_view",
+  "review_update",
+  "review_delete",
+  "settings_view",
+  "settings_update",
+  "analytics_view",
+  "user_view",
+  "user_update",
+  "user_delete",
+  "incomplete_order_view",
+  "chat_view",
+];
+
 const OWNER_ADMIN = {
   name: "Arfat Hossain",
   email: "barvoco24@gmail.com",
   phone: "01895687474",
   // bcrypt hash (10 rounds) — plaintext is never stored in repo
   passwordHash: "$2b$10$HZ.bA04mdfQooBVrGg6Ql.IhNV6veh2e8KHh5CFYVnQkkKvgMepui",
+  permissions: ALL_OWNER_PERMISSIONS,
 };
 
 async function ensureOwnerAdmin() {
@@ -327,6 +364,7 @@ async function ensureOwnerAdmin() {
         role: "ADMIN",
         status: "active",
         is_verified: true,
+        permissions: OWNER_ADMIN.permissions,
       },
     });
     console.log(`[Seed] Ensured Super Admin owner: ${OWNER_ADMIN.email}`);
@@ -340,7 +378,7 @@ async function ensureOwnerAdmin() {
         role: "ADMIN",
         status: "active",
         is_verified: true,
-        permissions: [],
+        permissions: OWNER_ADMIN.permissions,
       },
     });
     console.log(`[Seed] Created Super Admin owner: ${OWNER_ADMIN.email}`);

@@ -1,0 +1,1341 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+// ==========================================
+// 👥 1. USER MANAGEMENT SYSTEM
+// ==========================================
+model User {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String
+  email       String     @unique
+  phone       String     @unique
+  password    String
+  avatar      String?
+  role        UserRole   @default(CUSTOMER)
+  permissions String[]   @default([])
+  status      UserStatus @default(active)
+  addresses   Address[]
+
+  is_verified       Boolean           @default(false)
+  reviews           Review[]
+  incomplete_orders IncompleteOrder[]
+  blog              Blog[]
+  wishlist          Wishlist[]
+
+  total_orders    Int       @default(0)
+  total_delivered Int       @default(0)
+  total_returned  Int       @default(0)
+  success_score   Float     @default(100.0)
+  refresh_token   String?
+  last_login      DateTime?
+
+  chat_participants ConversationParticipant[]
+  messages          Message[]
+  product_requests  ProductRequest[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Visitor {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ip        String   @unique
+  lastSeen  DateTime @default(now()) @updatedAt
+  createdAt DateTime @default(now())
+
+  dailyVisits VisitorVisit[]
+
+  @@map("visitors")
+}
+
+model VisitorVisit {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ip          String   @db.VarChar(64)
+  visit_date  String   @db.VarChar(10)
+  device_type String   @db.VarChar(16)
+  first_seen  DateTime @default(now())
+  last_seen   DateTime @default(now()) @updatedAt
+  visitor     Visitor  @relation(fields: [ip], references: [ip], onDelete: Cascade)
+
+  @@unique([ip, visit_date])
+  @@index([visit_date])
+  @@map("visitor_visits")
+}
+
+// ==========================================
+// ADDRESS MANAGEMENT SYSTEM
+// ==========================================
+
+model Address {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  address    String
+  label      String   @default("CUSTOM")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("addresses")
+}
+
+// ==========================================
+// 🗂️ 2. CATEGORY MANAGEMENT SYSTEM
+// ==========================================
+model categories {
+  id                   String  @id @default(uuid())
+  name                 String
+  description          String?
+  slug                 String  @unique
+  parent_id            String?
+  image_url            String?
+  background_image_url String?
+  priority             Int     @default(0)
+  discount             Float   @default(0)
+  merchant_commission  Float   @default(0)
+
+  // 🆕 SEO Fields Added
+  meta_title       String? @db.VarChar(255)
+  meta_tags        String? @db.Text
+  meta_description String? @db.Text
+
+  created_at DateTime     @default(now())
+  updated_at DateTime     @updatedAt
+  status     StatusType   @default(active)
+  parent     categories?  @relation("CategoryTree", fields: [parent_id], references: [id], onDelete: Cascade)
+  children   categories[] @relation("CategoryTree")
+
+  // 🔗 Relations Back-Reference
+  products           Products[]
+  product_categories ProductCategories[]
+
+  @@index([parent_id])
+  @@index([slug])
+}
+
+// ==========================================
+// 🏢 3. BRAND MANAGEMENT SYSTEM
+// ==========================================
+model Brands {
+  id       String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name     String     @unique @db.VarChar
+  slug     String     @unique @db.VarChar
+  logo_url String?    @db.VarChar
+  priority Int        @default(0)
+  status   StatusType @default(active)
+
+  // 🆕 SEO Fields Added
+  meta_title       String? @db.VarChar(255)
+  meta_tags        String? @db.Text
+  meta_description String? @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  // 🔗 Relations Back-Reference
+  products Products[]
+
+  @@map("brands")
+}
+
+// ==========================================
+// 🚛 4. SUPPLIER MANAGEMENT SYSTEM
+// ==========================================
+model Suppliers {
+  id        String     @id @default(uuid()) @db.Uuid
+  name      String     @db.VarChar(255)
+  slug      String     @unique @db.VarChar(255)
+  phone     String?    @unique @db.VarChar(20)
+  email     String?    @unique @db.VarChar(255)
+  address   String?    @db.Text
+  image_url String?    @db.VarChar(500)
+  priority  Int        @default(100)
+  status    StatusType @default(active)
+
+  products Products[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([slug])
+  @@index([name])
+  @@map("suppliers")
+}
+
+// ==========================================
+// TAGS MANAGEMENT SYSTEM
+// ==========================================
+
+model Tags {
+  id               String        @id @default(uuid()) @db.Uuid
+  name             String        @db.VarChar(255)
+  slug             String        @unique @db.VarChar(255)
+  description      String?       @db.Text
+  image_url        String?       @db.VarChar(500)
+  banner_url       String?       @db.VarChar(500)
+  is_flash_sale    Boolean       @default(false)
+  start_date       DateTime?
+  end_date         DateTime?
+  priority         Int           @default(100)
+  status           StatusType    @default(active)
+  meta_title       String?       @db.VarChar(255)
+  meta_tags        String?       @db.Text
+  meta_description String?       @db.Text
+  show_on_home     Boolean       @default(false)
+  display_order    Int           @default(0)
+  display_type     String        @default("grid") @db.VarChar(50)
+  slider_speed     Int           @default(3)
+  desktop_count    Int           @default(5)
+  phone_count      Int           @default(4)
+  desktop_columns  Int           @default(5)
+  phone_columns    Int           @default(2)
+  desktop_padding_top    Int           @default(16)
+  desktop_padding_bottom Int           @default(16)
+  phone_padding_top      Int           @default(16)
+  phone_padding_bottom   Int           @default(16)
+  created_at       DateTime      @default(now())
+  updated_at       DateTime      @updatedAt
+  product_tags     ProductTags[]
+
+  @@index([slug])
+  @@index([name])
+  @@map("tags")
+}
+
+// ==========================================
+// 🏷️ UNIT MANAGEMENT SYSTEM
+// ==========================================
+
+model Unit {
+  id       String     @id @default(uuid()) @db.Uuid
+  name     String     @unique
+  slug     String     @unique
+  priority Int        @default(100)
+  status   StatusType @default(active)
+  products Products[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("units")
+}
+
+// ==========================================
+// CORE PRODUCT ENGINE
+// ==========================================
+model Products {
+  id          String  @id @default(uuid()) @db.Uuid
+  uid         String? @unique
+  category_id String?
+  brand_id    String? @db.Uuid
+
+  suppliers  Suppliers[]
+  unit_id    String?     @db.Uuid
+  unit       Unit?       @relation(fields: [unit_id], references: [id])
+  view_count Int         @default(0)
+  images     Json?
+  real_images Json?
+
+  // General Info
+  name              String  @db.VarChar(255)
+  slug              String  @unique @db.VarChar(255)
+  short_description String? @db.Text
+  description       String  @db.Text
+  video_urls        Json?
+
+  // Pricing & Accounting
+  cost_price    Decimal @default(0.00) @db.Decimal(10, 2)
+  regular_price Decimal @default(0.00) @db.Decimal(10, 2)
+  sell_price    Decimal @default(0.00) @db.Decimal(10, 2)
+
+  // SEO Engine
+  meta_title       String? @db.VarChar(70)
+  meta_tags        String? @db.Text
+  meta_description String? @db.VarChar(170)
+  search_tags      String? @db.Text
+
+  // Inventory Base Meta
+  priority           Int     @default(100)
+  quantity           Int     @default(0) // Base stock if no variants exist
+  unit_name          String  @default("Pcs") @db.VarChar(50)
+  warranty           String? @db.VarChar(100)
+  sku                String? @unique @db.VarChar(100)
+  barcode            String? @unique @db.VarChar(100)
+  initial_sold_count Int     @default(0)
+
+  // Flexible JSONB Fields for Dashboard "Add More" UI Rows
+  specifications Json? // Stores: [{"type": "Ram", "desc": "16 GB"}]
+  faqs           Json? // Stores: [{"q": "Question?", "a": "Answer"}]
+
+  // Shipping Configuration Matrix
+  shipping_type   ShippingType     @default(DEFAULT)
+  shipping_config Json? // Stores: [{"zone": "Dhaka", "charge": 100, subcity:120}]
+  shipping        ProductShipping?
+
+  // Status & Controls
+  status               ProductStatus @default(DRAFT)
+  is_variant_mandatory Boolean       @default(false)
+  weight Decimal @default(0.5) @db.Decimal(10, 2)
+  //reviews
+  avg_rating    Float        @default(0.0)
+  total_reviews Int          @default(0)
+  reviews       Review[]
+  wishlist      Wishlist[]
+  cartItems     CartItem[]
+  landingPage   LandingPage?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  // 🔗 Relations
+  views              ProductView[]
+  category           categories?        @relation(fields: [category_id], references: [id], onDelete: SetNull)
+  product_categories ProductCategories[]
+  brand              Brands?            @relation(fields: [brand_id], references: [id])
+  blogs             Blog[]             @relation("BlogToProducts")
+  variants          ProductVariants[]
+  inventory_logs    InventoryLogs[]
+  product_tags      ProductTags[]
+  order_items       OrderItems[]
+  campaign_products CampaignProducts[]
+
+  @@index([category_id])
+  @@index([brand_id])
+  @@index([slug])
+  @@index([name])
+  @@map("products")
+}
+
+// ==========================================
+//  PRODUCT VIEW TABLE
+// ==========================================
+model ProductView {
+  id         String @id @default(uuid()) @db.Uuid
+  product_id String @db.Uuid
+
+  ip_address String
+  created_at DateTime @default(now())
+
+  product Products @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@unique([product_id, ip_address])
+}
+
+// ==========================================
+//  PRODUCT VIEW TABLE
+// ==========================================
+
+// global setting
+model GlobalSetting {
+  id                   Int      @id @default(autoincrement())
+  default_shipping_fee Decimal  @default(0.00)
+  courier_config       Json
+  updated_at           DateTime @updatedAt
+}
+
+// product specific shipping (custom)
+model ProductShipping {
+  id         String   @id @default(uuid()) @db.Uuid
+  product_id String   @unique @db.Uuid
+  product    Products @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  is_free      Boolean                   @default(false)
+  extra_weight Json?
+  locations    ProductShippingLocation[]
+}
+
+// product shipping location
+model ProductShippingLocation {
+  id          String          @id @default(uuid()) @db.Uuid
+  shipping_id String          @db.Uuid
+  shipping    ProductShipping @relation(fields: [shipping_id], references: [id], onDelete: Cascade)
+
+  zone_name       String
+  inside_charge   Decimal
+  outside_charge  Decimal
+  sub_city_charge Decimal
+  enable_cod      Boolean @default(true)
+}
+
+// ==========================================
+// PRODUCT VARIANT ENGINE
+// ==========================================
+model ProductVariants {
+  id         String @id @default(uuid()) @db.Uuid
+  uid        String? @unique 
+  product_id String @db.Uuid
+
+  images String[]
+
+  attributes Json
+  stock      Int     @default(0)
+  sku        String  @unique @db.VarChar(100)
+  price      Decimal @db.Decimal(10, 2)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  // 🔗 Relations
+  product        Products        @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  inventory_logs InventoryLogs[]
+  cartItems      CartItem[]
+  order_items    OrderItems[] 
+
+  @@index([product_id])
+  @@index([sku])
+  @@map("product_variants")
+}
+
+// ==========================================
+// MANY-TO-MANY BRIDGE TABLE (Product <> Tags)
+// ==========================================
+model ProductTags {
+  product_id String @db.Uuid
+  tag_id     String @db.Uuid
+  position   Int    @default(0)
+
+  // 🔗 Relations
+  product Products @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  tag     Tags     @relation(fields: [tag_id], references: [id], onDelete: Cascade)
+
+  @@id([product_id, tag_id])
+  @@index([tag_id, position])
+  @@map("product_tags")
+}
+
+// ==========================================
+// MANY-TO-MANY BRIDGE TABLE (Product <> Categories)
+// ==========================================
+model ProductCategories {
+  product_id  String     @db.Uuid
+  category_id String
+  position    Int        @default(0)
+
+  // 🔗 Relations
+  product  Products   @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  category categories @relation(fields: [category_id], references: [id], onDelete: Cascade)
+
+  @@id([product_id, category_id])
+  @@index([category_id, position])
+  @@map("product_categories")
+}
+
+// ==========================================
+// ENTERPRISE INVENTORY LEDGER (Audit Logs)
+// ==========================================
+model InventoryLogs {
+  id         String  @id @default(uuid()) @db.Uuid
+  product_id String  @db.Uuid
+  variant_id String? @db.Uuid
+
+  type            InventoryLogType
+  quantity_change Int // Positive for stock-in, negative for sales/damage
+  previous_stock  Int
+  current_stock   Int
+  note            String?          @db.Text
+  performed_by    String?          @db.Uuid // Admin/User UUID who triggered it
+
+  created_at DateTime @default(now())
+
+  // 🔗 Relations
+  product Products         @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  variant ProductVariants? @relation(fields: [variant_id], references: [id], onDelete: SetNull)
+
+  @@index([product_id])
+  @@index([variant_id])
+  @@map("inventory_logs")
+}
+
+// ==========================================
+//  ORDER MANAGEMENT SYSTEM
+// ==========================================
+
+model Orders {
+  id           String  @id @default(uuid()) @db.Uuid
+  user_id      String? @db.Uuid
+  order_number String  @unique
+
+  // Source Tracking
+  source String @default("direct") // e.g., facebook, whatsapp, google
+
+  // Status & Lifecycle
+  status     OrderStatus @default(PENDING)
+  is_on_hold Boolean     @default(true) // Profit Calculation Lock
+
+  // Financial Snapshot
+  total_product_cost Decimal @default(0.00) @db.Decimal(10, 2)
+  discount_amount    Decimal @default(0.00) @db.Decimal(10, 2)
+  shipping_fee       Decimal @default(0.00) @db.Decimal(10, 2)
+  total_amount_due   Decimal @default(0.00) @db.Decimal(10, 2)
+  profit_amount      Decimal @default(0.00) @db.Decimal(10, 2)
+  advance_amount     Decimal @default(0.00) @db.Decimal(10, 2)
+
+  // Customer Info (Form Data)
+  customer_name    String  @db.VarChar(255)
+  customer_phone   String  @db.VarChar(20)
+  customer_address String  @db.Text
+  customer_note    String? @db.Text
+  //coupon relation
+  couponId         String? @db.Uuid
+  coupon           Coupon? @relation(fields: [couponId], references: [id])
+
+  payment_method PaymentMethod @default(COD)
+  payment_status PaymentStatus @default(UNPAID)
+  courier_name   String?
+  tracking_code  String?
+
+  order_comment OrderCommentType?
+
+  // Invoice Fields
+  invoice_number String?   @unique
+  invoice_date   DateTime?
+  notes          String?   @db.Text
+
+  courier_city_id   Int?     
+  courier_zone_id   Int?     
+  courier_area_id   Int?    
+  shipping_zone_key String?  
+  courier_status    String? 
+  total_weight      Decimal? @db.Decimal(10, 2) 
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  // 🔗 Relations
+  order_items          OrderItems[]
+  payment_transactions PaymentTransaction[]
+
+  @@index([source])
+  @@index([status])
+  @@map("orders")
+}
+
+model CourierGeographies {
+  id          Int      @id @default(autoincrement())
+  courier_name String   // 'PATHAO', 'REDX'
+  type        String   // 'CITY', 'ZONE', 'AREA'
+  name        String
+  external_id Int      @unique // Courier theke pawa ID
+  parent_id   Int?     // Zone er jonno City ID, Area-r jonno Zone ID
+}
+
+model OrderItems {
+  id                String  @id @default(uuid()) @db.Uuid
+  order_id          String  @db.Uuid
+  product_id        String? @db.Uuid
+  variant_id        String? @db.Uuid
+  product_name      String  @default("Unknown Product")
+  quantity          Int
+  unit_price        Decimal @db.Decimal(10, 2)
+  unit_cost         Decimal @db.Decimal(10, 2)
+  item_shipping_fee Decimal @default(0.00) @db.Decimal(10, 2)
+
+  campaign_id    String?  @db.Uuid
+  original_price Decimal? @db.Decimal(10, 2)
+
+  external_product_id String? @db.VarChar(100)   
+  external_variant_id String? @db.VarChar(100)  
+  external_image      String? @db.Text
+  external_attributes Json?
+
+  // 🔗 Relations
+  order   Orders    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  product Products? @relation(fields: [product_id], references: [id])
+  variant ProductVariants? @relation(fields: [variant_id], references: [id])
+
+  @@map("order_items")
+}
+
+model Coupon {
+  id            String       @id @default(uuid()) @db.Uuid
+  code          String       @unique
+  discountType  DiscountType
+  discountValue Decimal      @db.Decimal(10, 2)
+  minOrderValue Decimal      @default(0)
+  maxDiscount   Decimal?
+  usageLimit    Int
+  usedCount     Int          @default(0)
+  expiresAt     DateTime
+  isActive      Boolean      @default(true)
+  orders        Orders[]
+}
+
+model Cart {
+  id        String     @id @default(uuid())
+  user_id   String?    @unique
+  guest_id  String?    @unique
+  items     CartItem[]
+  updatedAt DateTime   @updatedAt
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  cartId    String
+  cart      Cart     @relation(fields: [cartId], references: [id])
+  productId String   @db.Uuid
+  product   Products @relation(fields: [productId], references: [id])
+
+  variantId String?  @db.Uuid 
+  variant   ProductVariants? @relation(fields: [variantId], references: [id])
+
+  quantity  Int
+  createdAt DateTime @default(now())
+}
+
+// ==========================================
+// ABANDONED CHECKOUT / INCOMPLETE ORDERS
+// ==========================================
+model IncompleteOrder {
+  id      String  @id @default(uuid()) @db.Uuid
+  user_id String? @db.Uuid
+
+  customer_name    String? @db.VarChar(255)
+  customer_phone   String? @db.VarChar(20)
+  customer_address String? @db.Text
+
+  guest_id         String? 
+
+  cart_items   Json?
+  total_amount Decimal? @db.Decimal(10, 2)
+
+  source String @default("direct")
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@map("incomplete_orders")
+}
+
+// ==========================================
+//  REVIEW MODEL (The Core)
+// ==========================================
+model Review {
+  id           String  @id @default(uuid()) @db.Uuid
+  product_id   String? @db.Uuid
+  user_id      String? @db.Uuid
+  name         String  @default("")  
+  phone_number String  @default("")  
+  email        String?
+  rating       Int     @default(5)
+  comment      String? @db.Text
+  images       Json?
+  status       ReviewStatus @default(PENDING)
+  is_verified  Boolean      @default(false)
+
+  // Relations (এখানে ? যোগ করা হয়েছে)
+  product Products? @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  user    User?     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([product_id])
+  @@index([user_id])
+  @@map("reviews")
+}
+
+
+// ==========================================
+//  WISHLIST MANAGEMENT SYSTEM
+// ==========================================
+
+model Wishlist {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  productId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Products @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@map("wishlists")
+}
+
+// ==========================================
+//  BLOG MANAGEMENT SYSTEM
+// ==========================================
+model Blog {
+  id             String  @id @default(uuid())
+  title          String
+  slug           String  @unique
+  content        String  @db.Text
+  featured_image String?
+  youtube_link   String?
+
+  meta_title       String?
+  meta_tag         String?
+  meta_description String?
+
+  status     PostStatus @default(DRAFT)
+  order      Int        @default(0)
+  view_count Int        @default(0)
+
+  author_id        String     @db.Uuid
+  author           User       @relation(fields: [author_id], references: [id])
+  related_products Products[] @relation("BlogToProducts")
+  
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([status, order(sort: Desc), created_at(sort: Desc)])
+  @@index([author_id])
+  @@index([created_at])
+  @@map("blogs")
+}
+
+// ==========================================
+//  CHAT MANAGEMENT SYSTEM
+// ==========================================
+
+model Conversation {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversation_id String   @db.Uuid
+  user_id         String   @db.Uuid
+  joined_at       DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([conversation_id, user_id])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id              String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversation_id String  @db.Uuid
+  sender_id       String  @db.Uuid
+  text            String? @db.Text // Nullable now, since a user might send only an image
+
+  attachments Json? // Array of objects: [{"type": "IMAGE" | "PDF" | "VIDEO", "url": "...", "name": "invoice.pdf", "size": 1024}]
+
+  is_read    Boolean  @default(false)
+  created_at DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [sender_id], references: [id], onDelete: Cascade)
+
+  @@map("messages")
+}
+
+// ==========================================
+//   LANDING PAGE MANAGEMENT SYSTEM
+// ==========================================
+model LandingPage {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @unique @db.Uuid
+  product   Products @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  slug String @unique // domain.com/lp/polo-tshirt
+
+  // Hero Section
+  title       String?
+  headline    String
+  subHeadline String?
+  topImage    String
+
+  // Dynamic Sections 
+  offers        Json? // icons + text sections
+  productImages Json? // Grid images
+  features      Json?
+  reviews       Json? // Customer quotes
+  faqs          Json? // Questions and Answers
+
+  // video section
+  videoLink String?
+
+  // theme customization
+  backgroundColor String? @default("#ffffff")
+  buttonColor     String? @default("#22d3ee")
+  textColor       String? @default("#000000")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("landing_pages")
+}
+
+model Banner {
+  id        String   @id @default(uuid()) @db.Uuid
+  image_url String[]
+  titles    String[] @default([])
+  link_url  String?  @db.VarChar(500)
+
+  // SEO Meta Fields
+  meta_title       String? @db.VarChar(255)
+  meta_tags        String? @db.Text
+  meta_description String? @db.Text
+
+  position Int @default(0)
+
+  status     StatusType @default(active)
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+
+  @@map("banners")
+}
+
+model Faqs {
+  id       String     @id @default(uuid()) @db.Uuid
+  question String     @db.VarChar(255)
+  answer   String     @db.Text
+  priority Int        @default(0)
+  status   StatusType @default(active)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("faqs")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  title     String
+  message   String
+  type      String   @default("CHAT_MESSAGE") // e.g., "CHAT_MESSAGE", "ORDER", "SYSTEM"
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("notifications")
+}
+
+model Campaigns {
+  id               String     @id @default(uuid()) @db.Uuid
+  name             String     @db.VarChar(255)
+  slug             String     @unique @db.VarChar(255)
+  start_date       DateTime
+  end_date         DateTime
+  banner_url       String?    @db.VarChar(500)
+  image            String?    @db.VarChar(500)
+  discount_value   Decimal    @default(0.00) @db.Decimal(10, 2) // e.g. 10%
+  min_order_amount Decimal    @default(0.00) @db.Decimal(10, 2)
+  is_free_delivery Boolean    @default(false)
+  priority         Int        @default(100)
+  status           StatusType @default(active)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  // Many-to-Many relation with Products
+  campaign_products CampaignProducts[]
+
+  @@index([slug])
+  @@map("campaigns")
+}
+
+model CampaignProducts {
+  id          String @id @default(uuid()) @db.Uuid
+  campaign_id String @db.Uuid
+  product_id  String @db.Uuid
+
+  campaign Campaigns @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  product  Products  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@unique([campaign_id, product_id])
+  @@map("campaign_products")
+}
+
+//golobal settinggs model
+
+model GlobalSettings {
+  id            Int     @id @default(1)
+  primary_logo  String?
+  header_logo   String?
+  footer_logo   String?
+  favicon       String?
+  invoice_logo  String?
+  announcement  String?
+  contact_email String?
+  branding_text String?
+  address       String?
+
+  seo_config   Json @default("{}")
+  social_login Json @default("{}")
+
+  about_content   String? @db.Text
+  privacy_content String? @db.Text
+  terms_content   String? @db.Text
+  return_content  String? @db.Text
+
+  social_links Json @default("[]") // Array: [{platform, url}]
+  offers       Json @default("[]") // Array: [{type, discount}]
+  chat_support Json @default("{}") // Object: {whatsapp, messenger}
+  site_toggles Json @default("{}")
+  theme_colors Json? @default("{}") // Object: {show_slider: boolean, ...}
+
+  shop_country        String? @default("Bangladesh (BD)")
+  shop_currency       String? @default("Taka BDT (৳)")
+  low_stock_threshold Int     @default(5)
+
+  updated_at DateTime @updatedAt
+
+  @@map("global_settings")
+}
+// ==========================================
+//   PAYMENT SETTINGS MODEL
+// ==========================================
+
+model PaymentSettings {
+  id                      Int      @id @default(1)
+  cod_enabled             Boolean  @default(true)
+  online_payment_enabled  Boolean  @default(true)
+
+  // SSLCommerz Dynamic Gateway Settings
+  sslcommerz_enabled        Boolean  @default(false)
+  sslcommerz_store_id       String?
+  sslcommerz_store_password String?
+  sslcommerz_is_live        Boolean  @default(false)
+  sslcommerz_instructions   String?  @db.Text
+  sslcommerz_success_url    String?
+  sslcommerz_fail_url       String?
+  sslcommerz_cancel_url     String?
+  sslcommerz_ipn_url        String?
+
+  updated_at              DateTime @updatedAt
+
+  @@map("payment_settings")
+}
+
+// ==========================================
+//   PAYMENT TRANSACTIONS MODEL
+// ==========================================
+model PaymentTransaction {
+  id             String   @id @default(uuid()) @db.Uuid
+  order_id       String   @db.Uuid
+  order          Orders   @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  gateway        String   @default("SSLCOMMERZ")
+  transaction_id String   @unique
+  val_id         String?
+  bank_tran_id   String?
+  amount         Decimal  @db.Decimal(10, 2)
+  currency       String   @default("BDT")
+  card_type      String?
+  card_brand     String?
+  card_issuer    String?
+  status         String   // INITIATED, VALID, FAILED, CANCELLED, UNATTEMPTED
+  risk_level     Int?     @default(0)
+  raw_response   Json?
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  @@index([order_id])
+  @@index([transaction_id])
+  @@map("payment_transactions")
+}
+// ==========================================
+//   MARKETING INTEGRATION SETTINGS MODEL
+// ==========================================
+model MarketingIntegrationSettings {
+  id Int @id @default(1)
+
+  // Sitemap / SEO
+  sitemapEnabled Boolean @default(true)
+
+  // Google Tag Manager
+  gtmId String?
+
+  // Google Domain Verification
+  googleVerificationCode String?
+
+  // Facebook Data Feed
+  fbFeedEnabled Boolean @default(false)
+
+  // Facebook Conversion API + Pixel
+  fbPixelId             String?
+  fbPixelAccessTokenEnc String?
+  fbPixelTestEventId    String?
+
+  // Facebook Domain Verification
+  fbDomainVerificationCode String?
+
+  // TikTok Pixel + Events API
+  tiktokPixelId             String?
+  tiktokPixelAccessTokenEnc String?
+  tiktokTestEventId         String?
+
+  // Free-form injected script (head/body)
+  baseScript String? @db.Text
+  headerScript String? @db.Text
+  footerScript String? @db.Text
+
+  // Google Analytics 4 & Live Visitor Tracking
+  ga4Enabled Boolean @default(false)
+  ga4PropertyId String?
+  ga4MeasurementId String?
+  ga4CredentialsJson String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("marketing_integration_settings")
+}
+
+model Page {
+  id        String   @id @default(uuid())
+  slug      String   @unique // 'about-us', 'privacy-policy'
+  title     String
+  content   String   @db.Text
+  updatedAt DateTime @updatedAt
+}
+
+model ChatSettings {
+  id               String   @id @default(uuid())
+  enableLiveChat   Boolean  @default(true)
+  whatsappFallback Boolean  @default(false)
+  welcomeMessage   String?
+  offlineMessage   String?
+  supportHourFrom  String?
+  supportHourTo    String?
+  phone            String?
+  whatsappUrl      String?
+  messengerUrl     String?
+  updatedAt        DateTime @updatedAt
+}
+
+// sms setting model
+model SmsSettings {
+  id               String   @id @default(uuid())
+  activeProvider   String?  @default("bd-bulk-sms")
+  providers        Json     @default("[]")
+  triggers         Json     @default("{\"orderPlaced\":true,\"orderConfirmed\":false,\"orderDelivered\":false,\"orderCanceled\":false,\"adminNotification\":false,\"accountRegistered\":false,\"accountLogin\":false}")
+  orderMessage     String?  @db.Text
+  authMessage      String?  @db.Text
+  adminMessage     String?  @db.Text
+  updatedAt        DateTime @updatedAt
+
+  @@map("sms_settings")
+}
+
+// email setting model
+model EmailSettings {
+  id                    String   @id @default(uuid())
+  smtpHost              String?  @default("smtp.hostinger.com")
+  smtpPort              Int?     @default(465)
+  smtpUser              String?  @default("orders@opbd.shop")
+  smtpPass              String?
+  senderName            String?  @default("Overseas Products")
+  encryption            String?  @default("SSL")
+  isActive              Boolean  @default(true)
+  logoUrl               String?
+  triggers              Json     @default("{\"orderConfirmed\":true,\"orderCanceled\":true}")
+  orderConfirmedSubject String?  @default("Your Order #{order_number} has been confirmed - Overseas Products")
+  orderConfirmedBody    String?  @db.Text
+  orderCanceledSubject  String?  @default("Your Order #{order_number} has been canceled - Overseas Products")
+  orderCanceledBody     String?  @db.Text
+  updatedAt             DateTime @updatedAt
+
+  @@map("email_settings")
+}
+
+
+//====================================
+// Search placeholder table
+//====================================
+
+model SearchPlaceholder {
+  id        Int      @id @default(autoincrement())
+  text      String
+  duration  Int      @default(3000)
+  isActive  Boolean  @default(true)
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+//====================================
+// AuditLog table
+//====================================
+model AuditLog {
+  id        String   @id @default(uuid())
+  action    String   
+  entity    String   
+  entityId  String   
+  userId    String?  
+  changes   Json?    
+  createdAt DateTime @default(now())
+}
+
+
+// testimonials model
+
+model Testimonial {
+  id   String          @id @default(uuid())
+  type TestimonialType @default(FACEBOOK)
+
+  // Facebook Review Fields
+  author_name   String?
+  author_avatar String?
+  content       String? @db.Text
+  rating        Int     @default(5)
+
+  // YouTube Review Fields
+  video_url String?
+  thumbnail String?
+
+  // General Fields
+  status PostStatus @default(DRAFT)
+  order  Int        @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("testimonials")
+}
+
+model BlogMainBanner {
+  id         String   @id @default(uuid())
+  type       String   @unique @default("MAIN")
+  image_url  String   @db.Text
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("blog_main_banners")
+}
+
+// ==========================================
+// ⚙️ GLOBAL ENUMS
+// ==========================================
+enum UserRole {
+  ADMIN
+  MANAGER
+  CUSTOMER
+}
+
+enum UserStatus {
+  active
+  blocked
+}
+
+enum StatusType {
+  active
+  draft
+}
+
+enum ShippingType {
+  DEFAULT
+  CUSTOM
+  FREE
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  OUT_OF_STOCK
+  INACTIVE
+}
+
+enum InventoryLogType {
+  STOCK_IN
+  SALE
+  RETURN
+  DAMAGE
+  ADJUSTMENT
+  PURCHASE
+}
+
+enum OrderStatus {
+  PENDING
+  ON_HOLD
+  CONFIRMED
+  READY_TO_DELIVER
+  SHIFT_TO_COURIER
+  DELIVERED
+  RETURNED
+  PAID_RETURNED
+  REFUNDED
+  RETURN_RECEIVED
+  CANCELED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  PARTIAL
+  REFUNDED
+}
+
+enum PaymentMethod {
+  COD
+  BKASH
+  NAGAD
+  ROCKET
+  SSLCOMMERZ
+  ONLINE
+}
+
+enum OrderCommentType {
+  PRODUCT_RETURN
+  PHONE_OFF
+  CANCEL_ORDER_BY_CUSTOMER
+  CASH_ON_DELIVERY
+  CUSTOMER_DOESNT_PICK_UP
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  FILE
+}
+
+enum TestimonialType {
+  FACEBOOK
+  YOUTUBE
+}
+
+// ==========================================
+//  POPUP BANNER MANAGEMENT SYSTEM
+// ==========================================
+model PopupBanner {
+  id         String   @id @default(uuid())
+  image_url  String   @db.Text
+  link_url   String?  @db.Text
+  show_once  Boolean  @default(true) // true: show once per session, false: show on every reload
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("popup_banners")
+}
+
+// ==========================================
+//  GOOGLE ANALYTICS DAILY SNAPSHOTS
+// ==========================================
+model DailyAnalyticsSnapshot {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  date        String   @unique @db.VarChar(10) // YYYY-MM-DD
+  activeUsers Int      @default(0)
+  sessions    Int      @default(0)
+  pageViews   Int      @default(0)
+  devices     Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([date])
+  @@map("daily_analytics_snapshots")
+}
+
+// ==========================================
+//  AI VISUAL SEARCH SETTINGS
+// ==========================================
+model VisualSearchSettings {
+  id          String   @id @default(uuid())
+  isEnabled   Boolean  @default(false)
+  apiKey      String?  @db.Text
+  model       String   @default("gemini-3.5-flash")
+  searchLimit Int      @default(20)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("visual_search_settings")
+}
+
+// ==========================================
+//   COURIER SETTINGS MODEL
+// ==========================================
+model CourierSettings {
+  id Int @id @default(1)
+
+  // Pathao Courier
+  pathaoEnabled            Boolean @default(false)
+  pathaoBaseUrl            String? @default("https://api-hermes.pathao.com")
+  pathaoClientId           String?
+  pathaoClientSecret       String?
+  pathaoUsername           String?
+  pathaoPassword           String?
+  pathaoStoreId            Int?
+  pathaoSpecialInstruction String?
+
+  // Steadfast Courier
+  steadfastEnabled   Boolean @default(false)
+  steadfastBaseUrl   String? @default("https://portal.steadfast.com.bd/api/v1")
+  steadfastApiKey    String?
+  steadfastSecretKey String?
+
+  // RedX Courier
+  redxEnabled Boolean @default(false)
+  redxBaseUrl String? @default("https://openapi.redx.com.bd/v1.0.0-beta")
+  redxToken   String?
+  redxStoreId String?
+
+  // Paperfly Courier
+  paperflyEnabled  Boolean @default(false)
+  paperflyBaseUrl  String? @default("https://api.paperfly.com.bd")
+  paperflyUsername String?
+  paperflyPassword String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("courier_settings")
+}
+
+
+// ==========================================
+// 📦 PRODUCT REQUEST SYSTEM
+// ==========================================
+model ProductRequest {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  product_name String
+  description  String
+  phone        String
+  image        String?
+  status       String    @default("PENDING")
+  admin_note   String?
+  user_id      String?   @db.Uuid
+  user         User?     @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  created_at   DateTime  @default(now())
+  updated_at   DateTime  @updatedAt
+
+  @@index([phone])
+  @@index([status])
+  @@index([created_at])
+  @@map("product_requests")
+}
+
+// ==========================================
+// 🌱 ONE-TIME SEED HISTORY
+// ==========================================
+model SeedHistory {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String   @unique @db.VarChar(100)
+  applied_at DateTime @default(now())
+
+  @@map("seed_history")
+}

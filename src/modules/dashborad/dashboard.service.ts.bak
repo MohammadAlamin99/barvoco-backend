@@ -1,0 +1,654 @@
+import { Injectable, Inject, Logger } from "@nestjs/common";
+import { PrismaService } from "src/prisma/prisma.service";
+import { OrderStatus, Prisma } from "@prisma/client";
+import { REDIS_CLIENT } from "src/redis/redis.module";
+import { RedisClientType } from "redis";
+import dayjs from "dayjs";
+import { Attribute } from "src/@types/attribute.type";
+import { GoogleAnalyticsService } from "../analytics/google-analytics.service";
+
+interface OrderChartItem {
+  created_at: Date;
+  status: OrderStatus;
+}
+
+interface OrderStatGroupBy {
+  status: OrderStatus;
+  _count: { id: number };
+}
+
+type DeviceBreakdown = { mobile: number; desktop: number; tab: number };
+
+const ONLINE_WINDOW_MS = 5 * 60 * 1000; // 5-minute "online" window
+
+@Injectable()
+export class DashboardService {
+  private readonly logger = new Logger(DashboardService.name);
+  constructor(
+    private prisma: PrismaService,
+    @Inject(REDIS_CLIENT) private readonly redis: RedisClientType | null,
+    private readonly googleAnalyticsService: GoogleAnalyticsService,
+  ) {}
+
+  /**
+   * 🟢 Device-wise "Online Now" count.
+   * Reads from the `visitor:online:<device>` sorted sets written by
+   * VisitorMiddleware (score = last-seen timestamp in ms). Stale entries
+   * (older than ONLINE_WINDOW_MS) are trimmed before counting.
+   * If Redis has no data or is cold, seamlessly falls back to active visitors
+   * in the database whose last_seen timestamp is within ONLINE_WINDOW_MS.
+   */
+  private async getOnlineByDevice(): Promise<DeviceBreakdown> {
+    const result: DeviceBreakdown = { mobile: 0, desktop: 0, tab: 0 };
+    const client = this.redis?.isOpen ? this.redis : null;
+    const cutoffMs = Date.now() - ONLINE_WINDOW_MS;
+
+    if (client) {
+      try {
+        for (const type of ["mobile", "desktop", "tab"] as const) {
+          const key = `visitor:online:${type}`;
+          await client.zRemRangeByScore(key, 0, cutoffMs);
+          result[type] = await client.zCard(key);
+        }
+        if (result.mobile > 0 || result.desktop > 0 || result.tab > 0) {
+          return result;
+        }
+      } catch (e) {
+        this.logger.warn(
+          `Online-by-device Redis fetch error: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+
+    // Database fallback: check visitor_visits for visitors active in the last 5 minutes
+    try {
+      const cutoffDate = new Date(Date.now() - ONLINE_WINDOW_MS);
+      const activeVisits = await this.prisma.visitorVisit.groupBy({
+        by: ["device_type"],
+        where: {
+          last_seen: { gte: cutoffDate },
+        },
+        _count: { ip: true },
+      });
+
+      for (const row of activeVisits) {
+        const dt = row.device_type as keyof DeviceBreakdown;
+        if (dt in result) {
+          result[dt] = Math.max(result[dt], row._count.ip);
+        }
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Online-by-device DB fallback error: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    return result;
+  }
+
+  /**
+   *  Main Dashboard Analytics
+   *  Includes: Overview (Traffic + Sales), Order Lifecycle, Sales by Category, and Performance Charts
+   */
+  async getAdminAnalytics(filter: string = "month", customDate?: string) {
+    try {
+      const referenceDate = customDate ? dayjs(customDate) : dayjs();
+      const visitorReferenceDate = customDate
+        ? dayjs(customDate)
+        : dayjs(Date.now() + 6 * 60 * 60 * 1000);
+      const rawFilter = (filter || "month").toLowerCase().replace(/\s+/g, "");
+
+      let dateFilter: Prisma.OrdersWhereInput = {};
+      let visitorDateFilter: Prisma.VisitorVisitWhereInput = {};
+      let visitorStartDate: string | undefined;
+      let visitorEndDate: string | undefined;
+
+      // 1. Determine Date Range for DB Query
+      if (rawFilter !== "all" && rawFilter !== "alltime") {
+        const endDate: Date = referenceDate.endOf("day").toDate();
+        let startDate: Date;
+
+        if (rawFilter === "day" || rawFilter === "custom") {
+          startDate = referenceDate.startOf("day").toDate();
+        } else if (rawFilter === "year") {
+          startDate = referenceDate.startOf("year").toDate();
+        } else {
+          startDate = referenceDate.startOf("month").toDate();
+        }
+        dateFilter = {
+          created_at: { gte: startDate, lte: endDate },
+        };
+        const visitorStart =
+          rawFilter === "day" || rawFilter === "custom"
+            ? visitorReferenceDate.startOf("day")
+            : rawFilter === "year"
+              ? visitorReferenceDate.startOf("year")
+              : visitorReferenceDate.startOf("month");
+        visitorStartDate = visitorStart.format("YYYY-MM-DD");
+        visitorEndDate = visitorReferenceDate.format("YYYY-MM-DD");
+        visitorDateFilter = {
+          visit_date: { gte: visitorStartDate, lte: visitorEndDate },
+        };
+      }
+
+      return await this.prisma.$transaction(async (tx) => {
+        // --- 🚀 SECTION 1: TRAFFIC ANALYTICS (Redis + DB Fallback) ---
+        // 🟢 Online Now — device-wise
+        const onlineByDevice = await this.getOnlineByDevice();
+        let onlineNow =
+          onlineByDevice.mobile + onlineByDevice.desktop + onlineByDevice.tab;
+
+        const distinctVisitorRows = await tx.$queryRaw<{ count: bigint }[]>(
+          visitorStartDate && visitorEndDate
+            ? Prisma.sql`
+                SELECT COUNT(DISTINCT "ip")::bigint AS count
+                FROM "visitor_visits"
+                WHERE "visit_date" >= ${visitorStartDate}
+                  AND "visit_date" <= ${visitorEndDate}
+              `
+            : Prisma.sql`
+                SELECT COUNT(DISTINCT "ip")::bigint AS count
+                FROM "visitor_visits"
+              `,
+        );
+        let periodVisitors = Number(distinctVisitorRows[0]?.count ?? 0);
+        let periodVisits = await tx.visitorVisit.count({
+          where: visitorDateFilter,
+        });
+
+        // 🌟 Enrich with Google Analytics 4 accurate live/historical data
+        try {
+          const gaRealtime =
+            await this.googleAnalyticsService.getRealtimeActiveUsers();
+          if (gaRealtime > 0) {
+            onlineNow = gaRealtime;
+          }
+
+          const gaStartDate =
+            rawFilter === "day" || rawFilter === "custom"
+              ? visitorStartDate || "today"
+              : rawFilter === "month"
+                ? visitorReferenceDate.startOf("month").format("YYYY-MM-DD")
+                : rawFilter === "year"
+                  ? visitorReferenceDate.startOf("year").format("YYYY-MM-DD")
+                  : "2020-01-01";
+          const gaEndDate = visitorEndDate || "today";
+
+          const gaStats = await this.googleAnalyticsService.getTrafficSummary(
+            gaStartDate,
+            gaEndDate,
+          );
+          if (gaStats && gaStats.activeUsers > 0) {
+            periodVisitors = gaStats.activeUsers;
+            periodVisits = gaStats.totalVisitors;
+          }
+        } catch (gaErr) {
+          this.logger.warn(
+            `GA4 enrichment error: ${gaErr instanceof Error ? gaErr.message : String(gaErr)}`,
+          );
+        }
+
+        // --- SECTION 2: SALES & INVENTORY OVERVIEW ---
+        const totalProducts = await tx.products.count();
+        const totalOrders = await tx.orders.count({ where: dateFilter });
+        const revenue = await tx.orders.aggregate({
+          where: { ...dateFilter, status: OrderStatus.DELIVERED },
+          _sum: { total_amount_due: true },
+        });
+
+        const gmvAggregate = await tx.orders.aggregate({
+          where: { ...dateFilter, status: { not: OrderStatus.CANCELED } },
+          _sum: { total_amount_due: true },
+        });
+        const gmv = Number(gmvAggregate._sum.total_amount_due || 0);
+        const avgOrder = totalOrders > 0 ? Math.round(gmv / totalOrders) : 0;
+
+        const orderStats = (await tx.orders.groupBy({
+          by: ["status"],
+          where: dateFilter,
+          _count: { id: true },
+        })) as unknown as OrderStatGroupBy[];
+
+        const orderSources = await tx.orders.groupBy({
+          by: ["source"],
+          where: dateFilter,
+          _count: { id: true },
+        });
+        const orderOrigin = orderSources.map((s) => ({
+          source: s.source || "direct",
+          count: s._count.id,
+        }));
+
+        const deviceViews: {
+          date: string;
+          mobile: number;
+          desktop: number;
+          tab: number;
+        }[] = [];
+        const deviceGroups = await tx.visitorVisit.groupBy({
+          by: ["visit_date", "device_type"],
+          where: visitorDateFilter,
+          _count: { _all: true },
+          orderBy: { visit_date: "asc" },
+        });
+        const useMonthlyDeviceBuckets =
+          rawFilter === "year" ||
+          rawFilter === "all" ||
+          rawFilter === "alltime";
+        const deviceCountByPeriod = new Map<
+          string,
+          { mobile: number; desktop: number; tab: number }
+        >();
+
+        deviceGroups.forEach((group) => {
+          const periodKey = useMonthlyDeviceBuckets
+            ? group.visit_date.slice(0, 7)
+            : group.visit_date;
+          const counts = deviceCountByPeriod.get(periodKey) ?? {
+            mobile: 0,
+            desktop: 0,
+            tab: 0,
+          };
+          if (
+            group.device_type === "mobile" ||
+            group.device_type === "desktop" ||
+            group.device_type === "tab"
+          ) {
+            counts[group.device_type] += group._count._all;
+          }
+          deviceCountByPeriod.set(periodKey, counts);
+        });
+
+        const firstRecordedDate = deviceGroups[0]?.visit_date;
+        let devicePeriodCursor = useMonthlyDeviceBuckets
+          ? rawFilter === "year"
+            ? visitorReferenceDate.startOf("year")
+            : firstRecordedDate
+              ? dayjs(firstRecordedDate).startOf("month")
+              : visitorReferenceDate.startOf("month")
+          : visitorStartDate
+            ? dayjs(visitorStartDate)
+            : visitorReferenceDate.startOf("day");
+        const devicePeriodEnd = useMonthlyDeviceBuckets
+          ? visitorReferenceDate.startOf("month")
+          : visitorEndDate
+            ? dayjs(visitorEndDate)
+            : visitorReferenceDate.startOf("day");
+
+        while (
+          devicePeriodCursor.isBefore(devicePeriodEnd, "day") ||
+          devicePeriodCursor.isSame(devicePeriodEnd, "day")
+        ) {
+          const date = useMonthlyDeviceBuckets
+            ? devicePeriodCursor.format("YYYY-MM-01")
+            : devicePeriodCursor.format("YYYY-MM-DD");
+          const periodKey = useMonthlyDeviceBuckets
+            ? devicePeriodCursor.format("YYYY-MM")
+            : date;
+          deviceViews.push({
+            date,
+            ...(deviceCountByPeriod.get(periodKey) ?? {
+              mobile: 0,
+              desktop: 0,
+              tab: 0,
+            }),
+          });
+          devicePeriodCursor = useMonthlyDeviceBuckets
+            ? devicePeriodCursor.add(1, "month")
+            : devicePeriodCursor.add(1, "day");
+        }
+
+        const chartOrders = (await tx.orders.findMany({
+          where: dateFilter,
+          select: { created_at: true, status: true },
+        })) as OrderChartItem[];
+
+        const bestSellers = await this.getVariantWiseBestSellers(
+          tx,
+          dateFilter,
+          6,
+        );
+
+        // --- SECTION 3: CATEGORY PIE CHART LOGIC ---
+        const itemsWithCategories = await tx.orderItems.findMany({
+          where: { order: dateFilter },
+          select: {
+            quantity: true,
+            product: { select: { category: { select: { name: true } } } },
+          },
+        });
+
+        const catMap: Record<string, number> = {};
+        itemsWithCategories.forEach((item) => {
+          const catName = item.product?.category?.name || "Uncategorized";
+          catMap[catName] = (catMap[catName] || 0) + item.quantity;
+        });
+
+        const totalQuantitySold = itemsWithCategories.reduce(
+          (sum, item) => sum + item.quantity,
+          0,
+        );
+        const categorySales = Object.entries(catMap)
+          .map(([name, value]) => ({
+            name,
+            value:
+              totalQuantitySold > 0
+                ? Math.round((value / totalQuantitySold) * 100)
+                : 0,
+          }))
+          .sort((a, b) => b.value - a.value)
+          .slice(0, 5);
+
+        return {
+          overview: {
+            totalProducts,
+            totalOrders,
+            totalRevenue: revenue._sum.total_amount_due || 0,
+            gmv,
+            avgOrder,
+            onlineNow,
+            onlineByDevice, // 🟢 { mobile, desktop, tab } — right-now breakdown
+            todayVisitors: periodVisitors,
+            totalVisitors: periodVisits,
+          },
+          orderLifecycle: this.mapOrderStats(orderStats),
+          categorySales,
+          orderOrigin,
+          deviceViews,
+          charts: {
+            performance: this.formatChartData(
+              chartOrders,
+              rawFilter,
+              referenceDate,
+            ),
+          },
+          tables: { bestSellers },
+        };
+      });
+    } catch (error) {
+      this.logger.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * 📊 Performance Chart Logic: Day (Hourly), Month (Daily), Year (Monthly)
+   */
+  private formatChartData(
+    orders: OrderChartItem[],
+    filter: string,
+    refDate: dayjs.Dayjs,
+  ) {
+    const data: {
+      label: string;
+      placed: number;
+      delivered: number;
+      canceled: number;
+    }[] = [];
+
+    const normFilter = filter.toLowerCase().replace(/\s+/g, "");
+
+    if (normFilter === "day" || normFilter === "custom") {
+      for (let i = 0; i < 24; i++) {
+        const label = `${i.toString().padStart(2, "0")}:00`;
+        const match = orders.filter((o) => dayjs(o.created_at).hour() === i);
+        data.push({
+          label,
+          placed: match.length,
+          delivered: match.filter((m) => String(m.status) === "DELIVERED")
+            .length,
+          canceled: match.filter((m) => String(m.status) === "CANCELED").length,
+        });
+      }
+    } else if (
+      normFilter === "year" ||
+      normFilter === "all" ||
+      normFilter === "alltime"
+    ) {
+      for (let i = 0; i < 12; i++) {
+        const label = dayjs().month(i).format("MMM");
+        const match = orders.filter((o) => dayjs(o.created_at).month() === i);
+        data.push({
+          label,
+          placed: match.length,
+          delivered: match.filter((m) => String(m.status) === "DELIVERED")
+            .length,
+          canceled: match.filter((m) => String(m.status) === "CANCELED").length,
+        });
+      }
+    } else {
+      const days = refDate.daysInMonth();
+      for (let i = 1; i <= days; i++) {
+        const match = orders.filter(
+          (o) =>
+            dayjs(o.created_at).date() === i &&
+            dayjs(o.created_at).month() === refDate.month(),
+        );
+        data.push({
+          label: i.toString(),
+          placed: match.length,
+          delivered: match.filter((m) => String(m.status) === "DELIVERED")
+            .length,
+          canceled: match.filter((m) => String(m.status) === "CANCELED").length,
+        });
+      }
+    }
+    return data;
+  }
+
+  /**
+   * 🏆 Best Sellers (Variant Level)
+   */
+  private async getVariantWiseBestSellers(
+    tx: Prisma.TransactionClient,
+    dateFilter: Prisma.OrdersWhereInput,
+    limit: number,
+  ) {
+    const grouped = await tx.orderItems.groupBy({
+      by: ["product_id", "variant_id"],
+      where: { order: dateFilter },
+      _sum: { quantity: true },
+      orderBy: { _sum: { quantity: "desc" } },
+      take: limit,
+    });
+
+    return await Promise.all(
+      grouped
+        .filter((item) => item.product_id !== null)
+        .map(async (item) => {
+          const product = await tx.products.findUnique({
+            where: { id: item.product_id! },
+            select: {
+              name: true,
+              sell_price: true,
+              quantity: true,
+              images: true,
+            },
+          });
+
+          let name = product?.name || "Unknown";
+          let image = (product?.images as string[])?.[0] || null;
+          let price = product?.sell_price || 0;
+          let stock = product?.quantity || 0;
+
+          if (item.variant_id) {
+            const variant = await tx.productVariants.findUnique({
+              where: { id: item.variant_id },
+            });
+            if (variant) {
+              const variantLabel = (
+                variant.attributes as unknown as Attribute[]
+              )
+                ?.map((a) => a.value)
+                .join(" / ");
+              name = `${product?.name} (${variantLabel || "Standard"})`;
+              // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+              image = (variant.images as string[])?.[0] || image;
+              price = variant.price;
+              stock = variant.stock;
+            }
+          }
+          return {
+            name,
+            image,
+            totalOrder: item._sum.quantity || 0,
+            status: stock > 0 ? "Stock" : "Stock out",
+            price,
+          };
+        }),
+    );
+  }
+
+  /**
+   * 📈 Lifecycle Status Normalization
+   */
+  private mapOrderStats(stats: OrderStatGroupBy[]) {
+    const res: Record<string, number> = {
+      PENDING: 0,
+      ON_HOLD: 0,
+      CONFIRMED: 0,
+      READY_TO_DELIVER: 0,
+      SHIFT_TO_COURIER: 0,
+      DELIVERED: 0,
+      RETURNED: 0,
+      PAID_RETURNED: 0,
+      REFUNDED: 0,
+      RETURN_RECEIVED: 0,
+      CANCELED: 0,
+    };
+    stats.forEach((s) => {
+      if (s.status in res) res[s.status] = s._count.id;
+    });
+    return res;
+  }
+
+  /**
+   * 🌐 Storefront Visitor Stats
+   * Public endpoint — reads from Redis with database fallback.
+   * Returns: onlineNow, onlineByDevice, todayVisitors, totalVisitors
+   */
+  async getStorefrontVisitorStats() {
+    const todayStr = new Date(Date.now() + 6 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    let todayVisitors = 0;
+    let totalVisitors = 0;
+
+    const client = this.redis?.isOpen ? this.redis : null;
+
+    // 🟢 Online Now — device-wise (Redis sorted set with DB fallback)
+    const onlineByDevice = await this.getOnlineByDevice();
+    let onlineNow =
+      onlineByDevice.mobile + onlineByDevice.desktop + onlineByDevice.tab;
+
+    try {
+      const gaOnline = await this.googleAnalyticsService.getRealtimeActiveUsers();
+      if (gaOnline > 0) onlineNow = gaOnline;
+      const gaToday = await this.googleAnalyticsService.getTrafficSummary("today", "today");
+      if (gaToday && gaToday.activeUsers > 0) todayVisitors = gaToday.activeUsers;
+    } catch (e) {
+      this.logger.warn(`Storefront GA fetch warning: ${e}`);
+    }
+
+    try {
+      if (client) {
+        todayVisitors = await client.pfCount(`visitor:daily:${todayStr}`);
+
+        const rawTotal = await client.get("visitor:total_count");
+        totalVisitors = rawTotal ? parseInt(rawTotal, 10) || 0 : 0;
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Storefront visitor stats error: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    // Actual Database fallback if Redis returns zero or is not populated yet
+    if (todayVisitors <= 0) {
+      try {
+        const todayRows = await this.prisma.$queryRaw<{ count: bigint }[]>(
+          Prisma.sql`
+            SELECT COUNT(DISTINCT "ip")::bigint AS count
+            FROM "visitor_visits"
+            WHERE "visit_date" = ${todayStr}
+          `,
+        );
+        todayVisitors = Number(todayRows[0]?.count ?? 0);
+      } catch (e) {
+        this.logger.warn(
+          `DB today visitors fallback error: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+
+    if (totalVisitors <= 0) {
+      try {
+        const totalRows = await this.prisma.$queryRaw<{ count: bigint }[]>(
+          Prisma.sql`
+            SELECT COUNT(DISTINCT "ip")::bigint AS count
+            FROM "visitor_visits"
+          `,
+        );
+        totalVisitors = Number(totalRows[0]?.count ?? 0);
+      } catch (e) {
+        this.logger.warn(
+          `DB total visitors fallback error: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+
+    return {
+      onlineNow,
+      onlineByDevice, // 🟢 { mobile, desktop, tab }
+      todayVisitors,
+      totalVisitors,
+    };
+  }
+
+  /**
+   * 📋 Paginated Sell Report (Best Sellers + Remaining)
+   */
+  async getPaginatedSellsReport(
+    page: number = 1,
+    limit: number = 10,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    customDate?: string,
+  ) {
+    const skip = (page - 1) * limit;
+    const total = await this.prisma.products.count();
+    const products = await this.prisma.products.findMany({
+      skip,
+      take: limit,
+      orderBy: { quantity: "desc" },
+    });
+
+    const report = await Promise.all(
+      products.map(async (p) => {
+        const itemStats = await this.prisma.orderItems.findMany({
+          where: { product_id: p.id },
+          select: { order: { select: { status: true } }, quantity: true },
+        });
+        return {
+          id: p.id,
+          name: p.name,
+          image: (p.images as string[])?.[0] || null,
+          stock: p.quantity,
+          total: itemStats.reduce((sum, i) => sum + i.quantity, 0),
+          confirmed: itemStats.filter(
+            (i) => i.order.status === OrderStatus.CONFIRMED,
+          ).length,
+          delivered: itemStats.filter(
+            (i) => i.order.status === OrderStatus.DELIVERED,
+          ).length,
+          returned: itemStats.filter(
+            (i) => i.order.status === OrderStatus.RETURNED,
+          ).length,
+        };
+      }),
+    );
+    return {
+      data: report.sort((a, b) => b.total - a.total),
+      meta: { total, page, lastPage: Math.ceil(total / limit) },
+    };
+  }
+}

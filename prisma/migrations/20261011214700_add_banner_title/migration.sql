@@ -1,0 +1,1 @@
+ALTER TABLE "banners" ADD COLUMN "titles" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

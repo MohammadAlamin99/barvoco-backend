@@ -1,0 +1,64 @@
+version: "3.8"
+
+services:
+  # NESTJS APP
+  app:
+    build: .
+    container_name: barvoco_app
+    restart: always
+    ports:
+      - "${APP_PORT:-8095}:8090"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - barvoco_network
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: "${DATABASE_URL:-postgresql://barvoco_user:barvoco_password_2026@postgres:5432/barvoco_db?schema=public}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
+      PORT: 8090
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:-barvoco-super-secret-access-key-2026}"
+      JWT_ACCESS_EXPIRES_IN: "${JWT_ACCESS_EXPIRES_IN:-3d}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:-barvoco-mega-secret-refresh-key-2026}"
+      JWT_REFRESH_EXPIRES_IN: "${JWT_REFRESH_EXPIRES_IN:-7d}"
+      FRONTEND_URL: "${FRONTEND_URL:-http://localhost:3010}"
+      APP_URL: "${APP_URL:-https://api.barvoco.com}"
+
+  # POSTGRES
+  postgres:
+    image: postgres:15-alpine
+    container_name: barvoco_postgres
+    restart: always
+    networks:
+      - barvoco_network
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-barvoco_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-barvoco_password_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-barvoco_db}
+    ports:
+      - "${DB_PORT:-5440}:5432"
+    volumes:
+      - barvoco_postgres_data:/var/lib/postgresql/data
+
+  # REDIS
+  redis:
+    image: redis:7-alpine
+    container_name: barvoco_redis
+    restart: always
+    networks:
+      - barvoco_network
+    ports:
+      - "${REDIS_PORT:-6385}:6379"
+    volumes:
+      - barvoco_redis_data:/data
+
+networks:
+  barvoco_network:
+    driver: bridge
+
+volumes:
+  barvoco_postgres_data:
+  barvoco_redis_data:

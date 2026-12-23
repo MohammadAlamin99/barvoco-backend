@@ -63,70 +63,7 @@ async function bootstrap() {
     }),
   );
 
-  // Legacy media fallback for WooCommerce / wp-content/uploads URLs
-  const legacyCache = new Map<string, string>();
   const uploadsDir = path.join(process.cwd(), "public", "uploads");
-  const searchDirs = [
-    "products",
-    "categories",
-    "variants",
-    "real-images",
-    "banners",
-    "blogs",
-    "",
-  ];
-
-  app.use("/wp-content/uploads", (req, res, next) => {
-    const requestedFile = path.basename(req.path);
-    if (!requestedFile || requestedFile === "/" || requestedFile === ".") {
-      return next();
-    }
-
-    // 1. In-memory cache hit
-    if (legacyCache.has(requestedFile)) {
-      const cached = legacyCache.get(requestedFile)!;
-      if (fs.existsSync(cached)) {
-        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
-        return res.sendFile(cached);
-      } else {
-        legacyCache.delete(requestedFile);
-      }
-    }
-
-    // 2. Search on disk in uploads folders
-    let matchedFile: string | null = null;
-    for (const sub of searchDirs) {
-      const dir = path.join(uploadsDir, sub);
-      if (!fs.existsSync(dir)) continue;
-
-      const directPath = path.join(dir, requestedFile);
-      if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
-        matchedFile = directPath;
-        break;
-      }
-
-      try {
-        const files = fs.readdirSync(dir);
-        const found = files.find(
-          (f) => f.endsWith(requestedFile) || f.includes(requestedFile),
-        );
-        if (found) {
-          matchedFile = path.join(dir, found);
-          break;
-        }
-      } catch {}
-    }
-
-    if (matchedFile) {
-      legacyCache.set(requestedFile, matchedFile);
-      res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
-      return res.sendFile(matchedFile);
-    }
-
-    return res
-      .status(404)
-      .json({ error: "Legacy media not found", requested: requestedFile });
-  });
 
   // Smart fallback for /uploads/products (resolves prefixed files like p-xxx-0-filename.webp)
   app.use("/uploads/products", (req, res, next) => {

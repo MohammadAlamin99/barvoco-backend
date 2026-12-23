@@ -59,7 +59,6 @@ import { VisualSearchModule } from "./modules/visual-search/visual-search.module
 import { PopupBannerModule } from "./modules/popup-banner/popup-banner.module";
 import { SearchPlaceholderModule } from "./modules/search/search-placeholder.module";
 import { AuditLogsModule } from "./modules/audit-logger/audit-logs.module";
-import { WooCommerceSyncModule } from "./modules/woocommerce-sync/woocommerce-sync.module";
 import { ProductRequestModule } from "./modules/product-request/product-request.module";
 import { PinoLogger } from "nestjs-pino";
 
@@ -102,7 +101,6 @@ import { PinoLogger } from "nestjs-pino";
           path === "/" ||
           path === "/favicon.ico" ||
           path.startsWith("/uploads") ||
-          path.startsWith("/wp-content") ||
           path.includes("webhook") ||
           path.includes("sslcommerz")
         );
@@ -191,7 +189,6 @@ import { PinoLogger } from "nestjs-pino";
     PopupBannerModule,
     SearchPlaceholderModule,
     AuditLogsModule,
-    WooCommerceSyncModule,
     ProductRequestModule,
   ],
   controllers: [AppController],

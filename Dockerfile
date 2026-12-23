@@ -28,4 +28,4 @@ RUN npx prisma generate
 
 EXPOSE 8090
 
-CMD npx prisma db push --accept-data-loss && node prisma/seed.js && node dist/main
+CMD npx prisma db push --accept-data-loss && node dist/main

@@ -109,6 +109,7 @@ async function bootstrap() {
       "Cookie",
       "X-Admin-Request",
       "X-Customer-Request",
+      "X-Visitor-Id",
     ],
   });
 

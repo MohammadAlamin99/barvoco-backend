@@ -69,9 +69,9 @@ export class EmailSettingsService {
         data: {
           smtpHost: "smtp.gmail.com",
           smtpPort: 465,
-          smtpUser: "orders@opbd.shop",
+          smtpUser: "orders@barvoco.com",
           smtpPass: "",
-          senderName: "Overseas Products",
+          senderName: "Barvoco",
           encryption: "SSL",
           isActive: true,
           triggers: {

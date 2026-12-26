@@ -310,6 +310,9 @@ model Products {
   @@index([brand_id])
   @@index([slug])
   @@index([name])
+  @@index([status, priority])
+  @@index([status, sell_price])
+  @@index([status, created_at])
   @@map("products")
 }
 

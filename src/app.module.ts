@@ -10,7 +10,6 @@ import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { PrismaModule } from "./prisma/prisma.module";
 import { ConfigModule } from "@nestjs/config";
 import { CacheModule } from "@nestjs/cache-manager";
-import { redisStore } from "cache-manager-redis-yet";
 
 import { TestModule } from "./modules/test/test.module";
 import { UsersModule } from "./modules/users/users.module";
@@ -49,7 +48,10 @@ import { EmailSettingsModule } from "./modules/email-settings/email-settings.mod
 import { PaymentSettingsModule } from "./modules/payment-settings/payment-settings.module";
 import { SslCommerzModule } from "./modules/sslcommerz/sslcommerz.module";
 
-import { RedisModule } from "./redis/redis.module";
+import {
+  RedisModule,
+  createResilientRedisCacheOptions,
+} from "./redis/redis.module";
 
 // Professional logging import
 import { LoggerModule } from "nestjs-pino";
@@ -130,20 +132,14 @@ import { PinoLogger } from "nestjs-pino";
       inject: [PinoLogger],
       useFactory: async (pinoLogger: PinoLogger) => {
         const logger = pinoLogger.logger.child({ context: "Redis" });
-
-        try {
-          const store = await redisStore({
-            url: process.env.REDIS_URL || "redis://localhost:6379",
-            ttl: 5 * 60 * 1000,
-          });
-
+        const options = await createResilientRedisCacheOptions(
+          5 * 60 * 1000,
+          (msg) => logger.warn(msg),
+        );
+        if ("store" in options) {
           logger.info("Redis connected and ready");
-
-          return { store };
-        } catch (error) {
-          logger.error({ err: error }, "Redis initialization failed");
-          throw error;
         }
+        return options;
       },
     }),
 

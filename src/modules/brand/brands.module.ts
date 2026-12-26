@@ -1,6 +1,6 @@
-import { Module } from "@nestjs/common";
+import { Logger, Module } from "@nestjs/common";
 import { CacheModule } from "@nestjs/cache-manager";
-import { redisStore } from "cache-manager-redis-yet";
+import { createResilientRedisCacheOptions } from "src/redis/redis.module";
 import { BrandsService } from "./brands.service";
 import { BrandsController } from "./brands.controller";
 import { PrismaModule } from "src/prisma/prisma.module";
@@ -9,12 +9,12 @@ import { PrismaModule } from "src/prisma/prisma.module";
   imports: [
     PrismaModule,
     CacheModule.registerAsync({
-      useFactory: async () => ({
-        store: await redisStore({
-          url: process.env.REDIS_URL || "redis://localhost:6379",
-          ttl: 300000,
-        }),
-      }),
+      useFactory: async () => {
+        const logger = new Logger("BrandsCache");
+        return createResilientRedisCacheOptions(300000, (msg) =>
+          logger.warn(msg),
+        );
+      },
     }),
   ],
   controllers: [BrandsController],

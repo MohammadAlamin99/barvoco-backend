@@ -200,7 +200,7 @@ export class SslCommerzService {
       "01700000000"
     ).trim();
     const customerEmail = (
-      dto.customerEmail || `customer_${customerPhone}@opbd.shop`
+      dto.customerEmail || `customer_${customerPhone}@barvoco.com`
     ).trim();
     const customerAddress = (
       dto.customerAddress ||

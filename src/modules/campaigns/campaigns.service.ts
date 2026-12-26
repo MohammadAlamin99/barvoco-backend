@@ -29,8 +29,10 @@ export class CampaignsService {
         product_id: { in: productIds },
         campaign: {
           status: "active",
-          start_date: { lte: now },
-          end_date: { gte: now },
+          AND: [
+            { OR: [{ start_date: null }, { start_date: { lte: now } }] },
+            { OR: [{ end_date: null }, { end_date: { gte: now } }] },
+          ],
         },
       },
       include: { campaign: true },
@@ -234,8 +236,10 @@ export class CampaignsService {
     const activeCampaigns = await this.prisma.campaigns.findMany({
       where: {
         status: "active",
-        start_date: { lte: now },
-        end_date: { gte: now },
+        AND: [
+          { OR: [{ start_date: null }, { start_date: { lte: now } }] },
+          { OR: [{ end_date: null }, { end_date: { gte: now } }] },
+        ],
       },
       orderBy: { priority: "asc" },
       include: {

@@ -152,9 +152,10 @@ export class CourierService {
     const url = (
       settings?.steadfastBaseUrl ||
       process.env.STEADFAST_URL ||
-      "https://portal.steadfast.com.bd/api/v1"
+      "https://portal.packzy.com/api/v1"
     )
       .trim()
+      .replace("portal.steadfast.com.bd", "portal.packzy.com")
       .replace(/\/+$/, "");
     const apiKey = (
       settings?.steadfastApiKey ||

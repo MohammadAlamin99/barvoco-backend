@@ -32,7 +32,7 @@ export class CourierSettingsService {
           pathaoEnabled: false,
           pathaoBaseUrl: "https://api-hermes.pathao.com",
           steadfastEnabled: false,
-          steadfastBaseUrl: "https://portal.steadfast.com.bd/api/v1",
+          steadfastBaseUrl: "https://portal.packzy.com/api/v1",
           redxEnabled: false,
           redxBaseUrl: "https://openapi.redx.com.bd/v1.0.0-beta",
           paperflyEnabled: false,
@@ -52,8 +52,9 @@ export class CourierSettingsService {
       pathaoSpecialInstruction: settings.pathaoSpecialInstruction || "",
 
       steadfastEnabled: settings.steadfastEnabled,
-      steadfastBaseUrl:
-        settings.steadfastBaseUrl || "https://portal.steadfast.com.bd/api/v1",
+      steadfastBaseUrl: (
+        settings.steadfastBaseUrl || "https://portal.packzy.com/api/v1"
+      ).replace("portal.steadfast.com.bd", "portal.packzy.com"),
       steadfastApiKey: settings.steadfastApiKey || "",
       steadfastSecretKey: settings.steadfastSecretKey || "",
 
@@ -256,9 +257,10 @@ export class CourierSettingsService {
       const baseUrl = (
         payload?.baseUrl ||
         settings.steadfastBaseUrl ||
-        "https://portal.steadfast.com.bd/api/v1"
+        "https://portal.packzy.com/api/v1"
       )
         .trim()
+        .replace("portal.steadfast.com.bd", "portal.packzy.com")
         .replace(/\/+$/, "");
       const apiKey = (
         payload?.apiKey ||

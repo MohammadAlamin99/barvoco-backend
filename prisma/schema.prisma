@@ -1286,7 +1286,7 @@ model CourierSettings {
 
   // Steadfast Courier
   steadfastEnabled   Boolean @default(false)
-  steadfastBaseUrl   String? @default("https://portal.steadfast.com.bd/api/v1")
+  steadfastBaseUrl   String? @default("https://portal.packzy.com/api/v1")
   steadfastApiKey    String?
   steadfastSecretKey String?
 

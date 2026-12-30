@@ -71,10 +71,10 @@ export class OrdersUpdateService {
     let autoTrackingCode = otherData.trackingCode || order.tracking_code;
     let autoCourierStatus = order.courier_status;
 
+    const normalizedInputCourier = otherData.courierName?.trim().toUpperCase();
     const isNewCourier =
-      otherData.courierName &&
-      otherData.courierName.toUpperCase() !==
-        (order.courier_name || "").toUpperCase();
+      normalizedInputCourier &&
+      normalizedInputCourier !== (order.courier_name || "").toUpperCase();
 
     if (
       newStatus === OrderStatus.SHIFT_TO_COURIER &&
@@ -82,7 +82,7 @@ export class OrdersUpdateService {
         order.courier_status === "BOOKING_FAILED" ||
         isNewCourier)
     ) {
-      const courierToUse = otherData.courierName || order.courier_name;
+      const courierToUse = normalizedInputCourier || order.courier_name;
       if (!courierToUse) {
         throw new BadRequestException(
           "Please select a courier provider first.",
@@ -331,7 +331,7 @@ export class OrdersUpdateService {
             advance_amount: finalAdvanceAmount,
             total_amount_due: totalDue,
             profit_amount: profit,
-            courier_name: otherData.courierName || order.courier_name,
+            courier_name: normalizedInputCourier || order.courier_name,
             tracking_code: autoTrackingCode,
             courier_status: autoCourierStatus,
             courier_city_id: otherData.courier_city_id
@@ -596,7 +596,8 @@ export class OrdersUpdateService {
     courierName: string,
     adminId: string,
   ) {
-    if (!courierName) {
+    const normalizedCourier = courierName?.trim().toUpperCase();
+    if (!normalizedCourier) {
       throw new BadRequestException("Please select a courier provider first.");
     }
 
@@ -612,7 +613,7 @@ export class OrdersUpdateService {
 
     let result: { tracking_code: string; courier_status: string };
     try {
-      result = await this.courierService.bookOrder(order, courierName);
+      result = await this.courierService.bookOrder(order, normalizedCourier);
     } catch (err: any) {
       const data = err?.response?.data;
       let detailedErrors = "";
@@ -628,14 +629,14 @@ export class OrdersUpdateService {
         err?.message ||
         "Failed to book order with courier";
       throw new BadRequestException(
-        `Courier booking failed (${courierName}): ${errorMsg}`,
+        `Courier booking failed (${normalizedCourier}): ${errorMsg}`,
       );
     }
     const updated = await this.prisma.orders.update({
       where: { id: orderId },
       data: {
         tracking_code: String(result.tracking_code),
-        courier_name: courierName,
+        courier_name: normalizedCourier,
         courier_status: result.courier_status,
         status: OrderStatus.SHIFT_TO_COURIER,
       },
@@ -652,7 +653,7 @@ export class OrdersUpdateService {
         action: "COURIER_BOOKED",
         orderNumber: updated.order_number,
         customerName: updated.customer_name,
-        courier: courierName,
+        courier: normalizedCourier,
         tracking_code: updated.tracking_code,
         status: updated.status,
       },

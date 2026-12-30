@@ -13,6 +13,11 @@ export class CourierSettingsController {
     return await this.courierSettingsService.getSettings();
   }
 
+  @Get("active")
+  async getActiveCouriers() {
+    return await this.courierSettingsService.getActiveCouriers();
+  }
+
   @Patch()
   async updateSettings(@Body() dto: UpdateCourierSettingsDto) {
     return await this.courierSettingsService.updateSettings(dto);

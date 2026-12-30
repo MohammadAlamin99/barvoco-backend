@@ -46,6 +46,38 @@ function asString(value: unknown, description: string): string {
   return String(value);
 }
 
+function normalizeBdPhone(phone: string): string {
+  const digits = (phone || "").replace(/\D/g, "");
+  if (digits.length === 13 && digits.startsWith("880")) {
+    return digits.slice(2);
+  }
+  if (digits.length === 10 && digits.startsWith("1")) {
+    return `0${digits}`;
+  }
+  return digits || (phone || "").trim();
+}
+
+function extractAxiosErrorMessage(err: unknown, fallback: string): string {
+  const axiosErr = err as {
+    response?: {
+      data?: {
+        errors?: Record<string, unknown>;
+        message?: string;
+        error_description?: string;
+      };
+    };
+    message?: string;
+  };
+  const data = axiosErr?.response?.data;
+  if (data?.errors && typeof data.errors === "object") {
+    const detailed = Object.entries(data.errors)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+      .join(" | ");
+    if (detailed) return detailed;
+  }
+  return data?.message || data?.error_description || axiosErr?.message || fallback;
+}
+
 @Injectable()
 export class CourierService {
   constructor(
@@ -67,7 +99,31 @@ export class CourierService {
     order: CourierOrder,
     courierName: string,
   ): Promise<CourierBookingResult> {
-    const provider = courierName.toUpperCase();
+    const provider = courierName.trim().toUpperCase();
+    const settings = await this.getCourierSettings();
+
+    if (settings) {
+      if (provider === "PATHAO" && !settings.pathaoEnabled) {
+        throw new BadRequestException(
+          "Pathao Courier is currently disabled. Please enable it in Courier Settings.",
+        );
+      }
+      if (provider === "STEADFAST" && !settings.steadfastEnabled) {
+        throw new BadRequestException(
+          "Steadfast Courier is currently disabled. Please enable it in Courier Settings.",
+        );
+      }
+      if (provider === "REDX" && !settings.redxEnabled) {
+        throw new BadRequestException(
+          "RedX Courier is currently disabled. Please enable it in Courier Settings.",
+        );
+      }
+      if (provider === "PAPERFLY" && !settings.paperflyEnabled) {
+        throw new BadRequestException(
+          "Paperfly Courier is currently disabled. Please enable it in Courier Settings.",
+        );
+      }
+    }
 
     switch (provider) {
       case "STEADFAST":
@@ -117,41 +173,67 @@ export class CourierService {
       );
     }
 
-    const res: AxiosResponse<unknown> = await firstValueFrom(
-      this.http.post(
-        `${url}/create_order`,
-        {
-          invoice: order.order_number,
-          recipient_name: order.customer_name,
-          recipient_phone: order.customer_phone,
-          recipient_address: order.customer_address,
-          cod_amount: getEffectiveCodAmount(order),
-        },
-        {
-          headers: {
-            "Api-Key": apiKey,
-            "Secret-Key": secretKey,
-            "Content-Type": "application/json",
+    try {
+      const res: AxiosResponse<unknown> = await firstValueFrom(
+        this.http.post(
+          `${url}/create_order`,
+          {
+            invoice: order.order_number,
+            recipient_name: (order.customer_name || "Customer").trim(),
+            recipient_phone: normalizeBdPhone(order.customer_phone || ""),
+            recipient_address: (order.customer_address || "Bangladesh").trim(),
+            cod_amount: getEffectiveCodAmount(order),
           },
-        },
-      ),
-    );
-
-    const response = asRecord(res.data, "Steadfast");
-    if (response.status === 200) {
-      const consignment = asRecord(
-        response.consignment,
-        "Steadfast consignment",
-      );
-      return {
-        tracking_code: asString(
-          consignment.consignment_id,
-          "Steadfast tracking code",
+          {
+            headers: {
+              "Api-Key": apiKey,
+              "Secret-Key": secretKey,
+              "Content-Type": "application/json",
+            },
+          },
         ),
-        courier_status: asString(consignment.status, "Steadfast status"),
-      };
+      );
+
+      const response = asRecord(res.data, "Steadfast");
+      if (response.status === 200) {
+        const consignment = asRecord(
+          response.consignment,
+          "Steadfast consignment",
+        );
+        return {
+          tracking_code: asString(
+            consignment.consignment_id ?? consignment.tracking_code,
+            "Steadfast tracking code",
+          ),
+          courier_status: asString(
+            consignment.status ?? "in_review",
+            "Steadfast status",
+          ),
+        };
+      }
+
+      const errorDetails =
+        response.errors && typeof response.errors === "object"
+          ? Object.entries(response.errors as Record<string, unknown>)
+              .map(
+                ([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`,
+              )
+              .join(" | ")
+          : typeof response.message === "string"
+            ? response.message
+            : "Failed to create consignment in Steadfast";
+      throw new BadRequestException(errorDetails);
+    } catch (err: unknown) {
+      if (err instanceof BadRequestException) {
+        throw err;
+      }
+      throw new BadRequestException(
+        extractAxiosErrorMessage(
+          err,
+          "Failed to create consignment in Steadfast",
+        ),
+      );
     }
-    throw new Error(JSON.stringify(response.errors));
   }
 
   private async bookPathao(order: CourierOrder) {
@@ -249,6 +331,12 @@ export class CourierService {
       .trim()
       .replace(/\/+$/, "");
     const token = (settings?.redxToken || process.env.REDX_TOKEN || "").trim();
+    if (!token) {
+      throw new BadRequestException("RedX API Access Token is not configured.");
+    }
+    const pickupStoreId = String(
+      settings?.redxStoreId || process.env.REDX_STORE_ID || "",
+    );
     try {
       const res: AxiosResponse<unknown> = await firstValueFrom(
         this.http.post(
@@ -260,7 +348,7 @@ export class CourierService {
             delivery_area: "Online Order", // Fallback string, ID is what matters
             delivery_area_id: Number(order.courier_area_id),
             cash_collection_amount: String(getEffectiveCodAmount(order)),
-            pickup_store_id: String(process.env.REDX_STORE_ID),
+            pickup_store_id: pickupStoreId,
             parcel_weight: String((Number(order.total_weight) || 0.5) * 1000),
             value: String(order.total_amount_due),
             merchant_invoice_id: order.order_number,
@@ -278,13 +366,16 @@ export class CourierService {
         tracking_code: asString(response.tracking_id, "RedX tracking code"),
         courier_status: "Pending",
       };
-    } catch (e) {
-      console.error(
-        "RedX Validation Error:",
-        e instanceof Error ? e.message : String(e),
+    } catch (e: unknown) {
+      if (e instanceof BadRequestException) {
+        throw e;
+      }
+      const message = extractAxiosErrorMessage(
+        e,
+        "Failed to create consignment in RedX",
       );
-
-      throw e;
+      console.error("RedX Validation Error:", message);
+      throw new BadRequestException(message);
     }
   }
 
@@ -300,6 +391,11 @@ export class CourierService {
       process.env.PAPERFLY_PASS ||
       ""
     ).trim();
+    if (!user || !pass) {
+      throw new BadRequestException(
+        "Paperfly credentials (Username and Password) are not configured.",
+      );
+    }
     const auth = Buffer.from(`${user}:${pass}`).toString("base64");
     const url = (
       settings?.paperflyBaseUrl ||
@@ -308,39 +404,53 @@ export class CourierService {
     )
       .trim()
       .replace(/\/+$/, "");
-    const res: AxiosResponse<unknown> = await firstValueFrom(
-      this.http.post(
-        `${url}/OrderRegistration`,
-        {
-          merOrderNo: order.order_number,
-          custName: order.customer_name,
-          custPhone: order.customer_phone,
-          custAddr: order.customer_address,
-          packagePrice: getEffectiveCodAmount(order),
-        },
-        {
-          headers: {
-            Authorization: `Basic ${auth}`,
-            "Content-Type": "application/json",
+    try {
+      const res: AxiosResponse<unknown> = await firstValueFrom(
+        this.http.post(
+          `${url}/OrderRegistration`,
+          {
+            merOrderNo: order.order_number,
+            custName: order.customer_name,
+            custPhone: order.customer_phone,
+            custAddr: order.customer_address,
+            packagePrice: getEffectiveCodAmount(order),
           },
-        },
-      ),
-    );
-    const response = asRecord(res.data, "Paperfly");
-    if (
-      !Array.isArray(response.successList) ||
-      response.successList.length === 0
-    ) {
-      throw new Error("Paperfly response did not contain a tracking number.");
+          {
+            headers: {
+              Authorization: `Basic ${auth}`,
+              "Content-Type": "application/json",
+            },
+          },
+        ),
+      );
+      const response = asRecord(res.data, "Paperfly");
+      if (
+        !Array.isArray(response.successList) ||
+        response.successList.length === 0
+      ) {
+        throw new BadRequestException(
+          "Paperfly response did not contain a tracking number.",
+        );
+      }
+      const firstSuccess = asRecord(response.successList[0], "Paperfly order");
+      return {
+        tracking_code: asString(
+          firstSuccess.trackingNo,
+          "Paperfly tracking number",
+        ),
+        courier_status: "Registered",
+      };
+    } catch (err: unknown) {
+      if (err instanceof BadRequestException) {
+        throw err;
+      }
+      throw new BadRequestException(
+        extractAxiosErrorMessage(
+          err,
+          "Failed to create consignment in Paperfly",
+        ),
+      );
     }
-    const firstSuccess = asRecord(response.successList[0], "Paperfly order");
-    return {
-      tracking_code: asString(
-        firstSuccess.trackingNo,
-        "Paperfly tracking number",
-      ),
-      courier_status: "Registered",
-    };
   }
 
   private async bookCarrybee(order: CourierOrder) {

@@ -4,6 +4,13 @@ import { HttpService } from "@nestjs/axios";
 import { firstValueFrom } from "rxjs";
 import { UpdateCourierSettingsDto } from "./dto/update-courier-settings.dto";
 
+export interface ActiveCourierOption {
+  code: "PATHAO" | "STEADFAST" | "REDX" | "PAPERFLY";
+  name: string;
+  logo: string;
+  description: string;
+}
+
 @Injectable()
 export class CourierSettingsService {
   private readonly logger = new Logger(CourierSettingsService.name);
@@ -62,6 +69,49 @@ export class CourierSettingsService {
       paperflyUsername: settings.paperflyUsername || "",
       paperflyPassword: settings.paperflyPassword || "",
     };
+  }
+
+  async getActiveCouriers(): Promise<ActiveCourierOption[]> {
+    const settings = await this.getSettings();
+    const active: ActiveCourierOption[] = [];
+
+    if (settings.pathaoEnabled) {
+      active.push({
+        code: "PATHAO",
+        name: "Pathao Courier",
+        logo: "/images/admin/pathao.png",
+        description: "Automated parcel booking & nationwide delivery",
+      });
+    }
+
+    if (settings.steadfastEnabled) {
+      active.push({
+        code: "STEADFAST",
+        name: "Steadfast Courier",
+        logo: "/images/admin/steadFast.png",
+        description: "Fast doorstep delivery & COD tracking",
+      });
+    }
+
+    if (settings.redxEnabled) {
+      active.push({
+        code: "REDX",
+        name: "RedX Courier",
+        logo: "/images/admin/redx.png",
+        description: "Nationwide parcel logistics & tracking",
+      });
+    }
+
+    if (settings.paperflyEnabled) {
+      active.push({
+        code: "PAPERFLY",
+        name: "Paperfly Courier",
+        logo: "/images/admin/paperfly.png",
+        description: "Door-to-door parcel registration",
+      });
+    }
+
+    return active;
   }
 
   async updateSettings(dto: UpdateCourierSettingsDto) {

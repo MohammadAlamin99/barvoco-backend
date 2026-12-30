@@ -254,7 +254,7 @@ export class CourierSettingsService {
     }
 
     if (p === "STEADFAST") {
-      const baseUrl = (
+      const rawBaseUrl = (
         payload?.baseUrl ||
         settings.steadfastBaseUrl ||
         "https://portal.packzy.com/api/v1"
@@ -262,6 +262,9 @@ export class CourierSettingsService {
         .trim()
         .replace("portal.steadfast.com.bd", "portal.packzy.com")
         .replace(/\/+$/, "");
+      const baseUrl = rawBaseUrl.endsWith("portal.packzy.com")
+        ? `${rawBaseUrl}/api/v1`
+        : rawBaseUrl;
       const apiKey = (
         payload?.apiKey ||
         settings.steadfastApiKey ||
@@ -288,6 +291,7 @@ export class CourierSettingsService {
             headers: {
               "Api-Key": apiKey,
               "Secret-Key": secretKey,
+              Accept: "application/json",
             },
             timeout: 10000,
           }),
@@ -305,10 +309,21 @@ export class CourierSettingsService {
           };
         }
       } catch (err: any) {
+        const status = err?.response?.status;
+        const data = err?.response?.data;
+        let detail = "";
+        if (typeof data === "string") {
+          const trimmed = data.trim();
+          if (trimmed && !trimmed.startsWith("<")) {
+            detail = trimmed;
+          }
+        } else if (data && typeof data === "object") {
+          detail = data.message || data.error_description || "";
+        }
         const errorMsg =
-          err?.response?.data?.message ||
-          err?.message ||
-          "Failed to connect to Steadfast API";
+          status === 401
+            ? `Unauthorized (401)${detail ? `: ${detail}` : ""}. Please verify your API Key and Secret Key and ensure API access is active in the Steadfast portal.`
+            : detail || err?.message || "Failed to connect to Steadfast API";
         return {
           success: false,
           message: `Steadfast Connection Failed: ${errorMsg}`,

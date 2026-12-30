@@ -60,22 +60,43 @@ function normalizeBdPhone(phone: string): string {
 function extractAxiosErrorMessage(err: unknown, fallback: string): string {
   const axiosErr = err as {
     response?: {
-      data?: {
-        errors?: Record<string, unknown>;
-        message?: string;
-        error_description?: string;
-      };
+      status?: number;
+      data?:
+        | string
+        | {
+            errors?: Record<string, unknown>;
+            message?: string;
+            error_description?: string;
+          };
     };
     message?: string;
   };
+  const status = axiosErr?.response?.status;
   const data = axiosErr?.response?.data;
-  if (data?.errors && typeof data.errors === "object") {
-    const detailed = Object.entries(data.errors)
-      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
-      .join(" | ");
-    if (detailed) return detailed;
+  let detail = "";
+
+  if (typeof data === "string") {
+    const trimmed = data.trim();
+    if (trimmed && !trimmed.startsWith("<")) {
+      detail = trimmed;
+    }
+  } else if (data && typeof data === "object") {
+    if (data.errors && typeof data.errors === "object") {
+      const detailed = Object.entries(data.errors)
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+        .join(" | ");
+      if (detailed) detail = detailed;
+    }
+    if (!detail) {
+      detail = data.message || data.error_description || "";
+    }
   }
-  return data?.message || data?.error_description || axiosErr?.message || fallback;
+
+  if (status === 401) {
+    return `Unauthorized (401)${detail ? `: ${detail}` : ""}. Please verify your API Key and Secret Key and ensure API access is active in the courier portal.`;
+  }
+
+  return detail || axiosErr?.message || fallback;
 }
 
 @Injectable()
@@ -149,7 +170,7 @@ export class CourierService {
 
   private async bookSteadfast(order: CourierOrder) {
     const settings = await this.getCourierSettings();
-    const url = (
+    const rawUrl = (
       settings?.steadfastBaseUrl ||
       process.env.STEADFAST_URL ||
       "https://portal.packzy.com/api/v1"
@@ -157,6 +178,9 @@ export class CourierService {
       .trim()
       .replace("portal.steadfast.com.bd", "portal.packzy.com")
       .replace(/\/+$/, "");
+    const url = rawUrl.endsWith("portal.packzy.com")
+      ? `${rawUrl}/api/v1`
+      : rawUrl;
     const apiKey = (
       settings?.steadfastApiKey ||
       process.env.STEADFAST_API_KEY ||
@@ -190,6 +214,7 @@ export class CourierService {
               "Api-Key": apiKey,
               "Secret-Key": secretKey,
               "Content-Type": "application/json",
+              Accept: "application/json",
             },
           },
         ),

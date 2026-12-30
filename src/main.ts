@@ -63,6 +63,23 @@ async function bootstrap() {
     }),
   );
 
+  app.enableCors({
+    // origin: ["http://localhost:3000"],
+    origin: process.env.FRONTEND_URL
+      ? process.env.FRONTEND_URL.split(",")
+      : true,
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "Cookie",
+      "X-Admin-Request",
+      "X-Customer-Request",
+      "X-Visitor-Id",
+    ],
+  });
+
   const uploadsDir = path.join(process.cwd(), "public", "uploads");
 
   // Smart fallback for /uploads/products (resolves prefixed files like p-xxx-0-filename.webp)
@@ -94,23 +111,6 @@ async function bootstrap() {
     } catch {}
 
     next();
-  });
-
-  app.enableCors({
-    // origin: ["http://localhost:3000"],
-    origin: process.env.FRONTEND_URL
-      ? process.env.FRONTEND_URL.split(",")
-      : true,
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-      "Cookie",
-      "X-Admin-Request",
-      "X-Customer-Request",
-      "X-Visitor-Id",
-    ],
   });
 
   // Global prefix
